@@ -1,0 +1,99 @@
+
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RSI 6 Coin Scanner</title>
+<style>
+body{background:#10151e;color:#fff;font-family:Arial;margin:0;padding:18px}
+h2{color:#f0b90b}
+button{background:#f0b90b;border:0;padding:13px 20px;border-radius:8px;font-weight:bold}
+.card{background:#202938;padding:14px;margin:10px 0;border-radius:9px}
+.green{color:#00d68f}.red{color:#ff647c}
+small{color:#aaa}
+</style>
+</head>
+<body>
+<h2>⚡ RSI 6 Coin Scanner</h2>
+<p>Binance USDT Futures | 1D</p>
+<button onclick="scan()">SCAN NOW</button>
+<p id="status">স্ক্যান শুরু করতে বাটনে চাপ দিন</p>
+<div id="results"></div>
+<script>
+const API="https://fapi.binance.com";
+
+function rsi(closes,period=6){
+ let gains=0,losses=0;
+ for(let i=1;i<=period;i++){
+  let d=closes[i]-closes[i-1];
+  if(d>0)gains+=d;else losses-=d;
+ }
+ let ag=gains/period,al=losses/period;
+ for(let i=period+1;i<closes.length;i++){
+  let d=closes[i]-closes[i-1];
+  ag=(ag*(period-1)+Math.max(d,0))/period;
+  al=(al*(period-1)+Math.max(-d,0))/period;
+ }
+ if(al===0)return 100;
+ return 100-(100/(1+ag/al));
+}
+
+async function scan(){
+ const status=document.getElementById("status");
+ const results=document.getElementById("results");
+ results.innerHTML="";
+ status.innerText="Binance থেকে কয়েন সংগ্রহ হচ্ছে...";
+ try{
+  const [infoRes,tickerRes]=await Promise.all([
+   fetch(API+"/fapi/v1/exchangeInfo"),
+   fetch(API+"/fapi/v1/ticker/24hr")
+  ]);
+  if(!infoRes.ok||!tickerRes.ok)throw Error("Binance API unavailable");
+  const info=await infoRes.json();
+  const tickers=await tickerRes.json();
+  const valid=info.symbols
+   .filter(s=>s.status==="TRADING"&&s.contractType==="PERPETUAL"&&s.quoteAsset==="USDT")
+   .map(s=>s.symbol);
+  const top=tickers.filter(t=>valid.includes(t.symbol))
+   .sort((a,b)=>Number(b.quoteVolume)-Number(a.quoteVolume))
+   .slice(0,100);
+  let found=[],done=0;
+  status.innerText="১০০টি কয়েন পরীক্ষা হচ্ছে...";
+  for(let i=0;i<top.length;i+=5){
+   const batch=top.slice(i,i+5);
+   const data=await Promise.all(batch.map(async t=>{
+    try{
+     const res=await fetch(API+"/fapi/v1/klines?symbol="+t.symbol+"&interval=1d&limit=30");
+     if(!res.ok)return null;
+     const k=await res.json();
+     const closes=k.slice(0,-1).map(x=>Number(x[4]));
+     if(closes.length<7)return null;
+     return {symbol:t.symbol,price:t.lastPrice,
+      rsi:rsi(closes).toFixed(2),change:t.priceChangePercent};
+    }catch(e){return null}
+   }));
+   found.push(...data.filter(x=>x&&Number(x.rsi)<10));
+   done+=batch.length;
+   status.innerText="পরীক্ষা সম্পন্ন: "+done+"/100";
+  }
+  found.sort((a,b)=>Number(a.rsi)-Number(b.rsi));
+  if(!found.length){
+   results.innerHTML="<div class='card'>RSI 6 এর মান ১০-এর নিচে কোনো কয়েন পাওয়া যায়নি।</div>";
+  }
+  found.forEach(c=>{
+   results.innerHTML+=`<div class="card">
+   <b>${c.symbol}</b>
+   <h3 class="green">RSI 6: ${c.rsi}</h3>
+   দাম: ${c.price}<br>
+   ২৪ ঘণ্টার পরিবর্তন: <span class="${Number(c.change)<0?'red':'green'}">${c.change}%</span>
+   </div>`;
+  });
+  status.innerText="স্ক্যান শেষ | পরীক্ষা করা হয়েছে "+done+"টি কয়েন | পাওয়া গেছে "+found.length+"টি";
+ }catch(e){
+  status.innerText="সমস্যা হয়েছে: "+e.message+"। আবার চেষ্টা করুন।";
+ }
+}
+</script>
+</body>
+</html>
